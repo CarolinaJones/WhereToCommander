@@ -12,7 +12,7 @@
 
 /* ---- name, credits, and the levels used when the ini doesn't say otherwise -------- */
 #define APP_NAME "Where To, Commander?"
-#define VERSION  "1.5"
+#define VERSION  "1.5.1"
 enum { AMBIENCE = 50, EFFECTS = 75 };
 static const int MIX[5] = { 60, 50, 130, 100, 10 };                       /* drone, rumble, pad, strings, wind */
 
@@ -36,9 +36,9 @@ typedef struct { float r, g, b; } RGBF;
 static const RGBF HOLO = { 92, 190, 255 }, ICE = { 214, 238, 255 }, EMBER = { 255, 132, 48 }, RED = { 226, 42, 46 };
 
 static HWND wnd;  static HANDLE proc;
-static int W, H, sel, heard, down = -1, launched = -1, hidden, closeAfter, front, muted, about;
+static int W, H, sel, heard, down = -1, launched = -1, hidden, closeAfter, front, muted, about, wine, floating, alpha;
 static float S = 1, lit[3], spin, topLit[3], aboutLit, bedGain;
-static DWORD last, launchTime;
+static DWORD last, launchTime, launchWait, startTime, frontTime, fadeTime;
 static DWORD *fb, *bg;                       /* frame, and the part of it that never moves */
 static float *acc, *low, *tmp;               /* galaxy light: full size, and low-res glow  */
 static unsigned char tone[2048];
@@ -648,11 +648,22 @@ static void findGames(void) {
   if (!found[sel]) sel = 0;
   heard = sel;
 }
-static void launch(int i) {
-  static STARTUPINFOW si;  static PROCESS_INFORMATION pi;  WCHAR *e = line, *const end = line + 1024;
+/* macOS can put us behind another app's window and won't let us take the focus, so under Wine we float over the others when
+   we open or come back, until clicked or a game starts. GetForegroundWindow is no guide: Wine says it's us even when we are
+   behind the Finder. */
+static void setFloat(int on) {
+  if (!wine || on == floating) return;
+  floating = on;  SetWindowPos(wnd, on ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}
+static void launch(int i) {                                              /* sound and picture first; startGame follows them */
   sel = i;
   if (launched >= 0 || proc || !found[i]) return;
-  heard = i;  play(SELECT);  launchTime = GetTickCount();                /* sound first: Windows can take a moment to start it */
+  heard = launched = i;  play(SELECT);  launchTime = GetTickCount();
+  launchWait = voice[0] ? 4900 : 1400;                                   /* the select sound, or just the rush into the map */
+}
+static void startGame(void) {
+  static STARTUPINFOW si;  static PROCESS_INFORMATION pi;  WCHAR *e = line, *const end = line + 1024;  int i = launched;
+  soundClose();                                                          /* under Wine, ME3 can go silent if ours is still open */
   e = put(e, end, L"\"");  e = put(e, end, path[i]);  e = put(e, end, L"\" ");  put(e, end, args[i]);
   put(cwd, cwd + MAX_PATH, path[i]);
   for (WCHAR *p = e = cwd; *p; p++) if (*p == '\\') e = p;
@@ -661,20 +672,27 @@ static void launch(int i) {
   if (!CreateProcessW(path[i], line, 0, 0, FALSE, 0, 0, cwd, &si, &pi)) {
     WCHAR msg[64], *m = put(msg, msg + 64, L"Windows would not start the game. Error ");
     DWORD err = GetLastError(), div = 1;
-    if (voice[!voiceNext]) waveOutReset(voice[!voiceNext]);
+    launched = -1;  padWas = UP | DOWN | PRESS;
     while (err / div > 9) div *= 10;
     for (; div; div /= 10) *m++ = (WCHAR)('0' + err / div % 10);
     *m = 0;  MessageBoxW(wnd, msg, path[i], MB_ICONWARNING);
     return;
   }
-  CloseHandle(pi.hThread);  proc = pi.hProcess;  launched = i;
+  setFloat(0);
+  CloseHandle(pi.hThread);  proc = pi.hProcess;  startTime = frontTime = GetTickCount();
+}
+static void appear(int how) {                                            /* draw it all first, then let tick dissolve it in */
+  alpha = 0;  fadeTime = 0;  SetLayeredWindowAttributes(wnd, 0, 0, LWA_ALPHA);
+  render();  ShowWindow(wnd, how);  SetTimer(wnd, 1, 15, 0);
 }
 static void gameClosed(void) {
   CloseHandle(proc);  proc = 0;  launched = -1;  down = -1;  last = GetTickCount();  padWas = UP | DOWN | PRESS;
   if (hidden) {                                                          /* come back; only take focus after a real session */
-    hidden = 0;  SetTimer(wnd, 1, 33, 0);
-    ShowWindow(wnd, last - launchTime > 15000 ? SW_SHOW : SW_SHOWNA);
-    if (last - launchTime > 15000) SetForegroundWindow(wnd);
+    int real = last - startTime > 15000;
+    hidden = 0;
+    if (real) setFloat(1);
+    appear(real ? SW_SHOW : SW_SHOWNA);
+    if (real) SetForegroundWindow(wnd);
   }
 }
 
@@ -689,11 +707,14 @@ static void mute(void) { muted ^= 1;  WritePrivateProfileStringW(L"Launcher", L"
 static void tick(void) {
   static int skip;  static float was;
   DWORD now = GetTickCount();  float dt, moved;  POINT p;
-  front = GetForegroundWindow() == wnd;
+  if (hidden) return;
+  front = GetForegroundWindow() == wnd;  if (front) frontTime = now;
   soundPump();
-  if (hidden) {                                                          /* let the launch sound ring out, then go quiet */
-    if (now - launchTime > 4900) { KillTimer(wnd, 1);  soundClose();  if (closeAfter) DestroyWindow(wnd); }
-    return;
+  if (alpha < 255) {
+    if (!fadeTime) fadeTime = now;
+    alpha = (int)(255 * ease((float)(now - fadeTime), 0, 500));
+    SetLayeredWindowAttributes(wnd, 0, (BYTE)alpha, LWA_ALPHA);
+    if (alpha == 255) SetTimer(wnd, 1, 33, 0);
   }
   if (front && launched < 0) {                                           /* the pad only counts while we are in front */
     int held = padRead(now), hit = held & ~padWas;  padWas = held;
@@ -707,13 +728,18 @@ static void tick(void) {
   if (sel != heard) { heard = sel;  play(MOVE);  was = 1; }
   if (launched < 0 && was < .004f && (skip ^= 1) && now - last < 60) return;   /* idle: half rate is plenty for the drift */
   dt = clampf((now - last) / 1000.f, 0, .1f);  last = now;  was = 0;
-  spin -= dt * (launched < 0 ? .022f : .022f + (now - launchTime) * .0009f);
+  spin -= dt * (launched < 0 ? .022f : .022f + clampf((float)(now - launchTime), 0, 1400) * .0009f);
   for (int i = 0; i < 3; i++) { moved = (i == (launched < 0 ? sel : launched)) - lit[i];  lit[i] += moved * clampf(dt * 11, 0, 1);  was += fabsf(moved); }
   GetCursorPos(&p);  ScreenToClient(wnd, &p);
   for (int i = 0; i < 3; i++) { moved = (!about && hit(p.x, p.y) == 3 + i) - topLit[i];  topLit[i] += moved * clampf(dt * 14, 0, 1);  was += fabsf(moved); }
   moved = about - aboutLit;  aboutLit += moved * clampf(dt * 12, 0, 1);  was += fabsf(moved);
   render();  InvalidateRect(wnd, 0, FALSE);
-  if (launched >= 0 && now - launchTime > 1400) { hidden = 1;  ShowWindow(wnd, SW_HIDE); }       /* until the game exits */
+  if (launched >= 0 && !proc) { if (now - launchTime > launchWait) startGame(); }
+  /* Then hide until the game exits, but only once its window has been in front for a moment. macOS lets a game come forward
+     only if the active app hands over to it, and ME3 stays silent while it isn't in front. After 30 s, hide regardless. */
+  else if (proc && (now - frontTime > 1500 || now - startTime > 30000)) {
+    KillTimer(wnd, 1);  hidden = 1;  ShowWindow(wnd, SW_HIDE);  if (closeAfter) DestroyWindow(wnd);
+  }
 }
 static LRESULT CALLBACK proc_(HWND w, UINT m, WPARAM wp, LPARAM lp) {
   int x = (short)LOWORD(lp), y = (short)HIWORD(lp), h;  POINT p = { x, y };
@@ -727,9 +753,10 @@ static LRESULT CALLBACK proc_(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     EndPaint(w, &ps);  return 0; }
   case WM_NCHITTEST:   ScreenToClient(w, &p);  return !about && hit(p.x, p.y) < 0 ? HTCAPTION : HTCLIENT;   /* drag by the background */
   case WM_NCLBUTTONDBLCLK: return 0;
+  case WM_NCLBUTTONDOWN: setFloat(0);  break;
   case WM_SETCURSOR:   if (LOWORD(lp) == HTCLIENT && !about) { SetCursor(LoadCursorW(0, (LPCWSTR)IDC_HAND)); return 1; } break;
   case WM_MOUSEMOVE:   h = hit(x, y);  if (h >= 0 && h < 3 && launched < 0 && !about) sel = h;  return 0;
-  case WM_LBUTTONDOWN: down = about ? 9 : hit(x, y);  SetCapture(w);  return 0;
+  case WM_LBUTTONDOWN: setFloat(0);  down = about ? 9 : hit(x, y);  SetCapture(w);  return 0;
   case WM_LBUTTONUP:   h = hit(x, y);  ReleaseCapture();
                        if (down == 9) about = 0;                          /* a click anywhere closes About */
                        else if (h == down) switch (h) {
@@ -737,7 +764,7 @@ static LRESULT CALLBACK proc_(HWND w, UINT m, WPARAM wp, LPARAM lp) {
                          case 0: case 1: case 2: launch(h);
                        }
                        down = -1;  return 0;
-  case WM_KEYDOWN:
+  case WM_KEYDOWN:     setFloat(0);
     if (about) about = 0;
     else if (wp == VK_ESCAPE) DestroyWindow(w);
     else if (wp == 'M') mute();
@@ -776,11 +803,12 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show) {
   wc.hIcon   = LoadImageW(inst, MAKEINTRESOURCEW(1), IMAGE_ICON, 0, 0, LR_DEFAULTSIZE | LR_SHARED);
   wc.hIconSm = LoadImageW(inst, MAKEINTRESOURCEW(1), IMAGE_ICON, 16, 16, LR_SHARED);
   if (!RegisterClassExW(&wc)) return 1;
-  wnd = CreateWindowExW(WS_EX_APPWINDOW, wc.lpszClassName, L"Where To, Commander?", WS_POPUP | WS_SYSMENU,
+  wine = floating = GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version") != 0;
+  wnd = CreateWindowExW(WS_EX_APPWINDOW | WS_EX_LAYERED | (floating ? WS_EX_TOPMOST : 0), wc.lpszClassName, L"Where To, Commander?", WS_POPUP | WS_SYSMENU,
                         wa.left + (wa.right - wa.left - W) / 2, wa.top + (wa.bottom - wa.top - H) / 2, W, H, 0, 0, inst, 0);
   if (!wnd) return 1;
-  last = GetTickCount();  tick();
-  ShowWindow(wnd, SW_SHOW);  SetForegroundWindow(wnd);  SetTimer(wnd, 1, 33, 0);
+  last = GetTickCount();  lit[sel] = 1;
+  appear(SW_SHOW);  SetForegroundWindow(wnd);
 
   for (;;) {                                                             /* sleep until a message, or the game closing */
     MSG m;
