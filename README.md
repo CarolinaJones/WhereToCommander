@@ -5,6 +5,8 @@
 *'Three buttons, one galaxy map, and straight into the game.
 Four, if you have ME3Tweaks' Legendary Edition Multiplayer installed.'*
 
+<img width="1920" height="1080" alt="Screenshot_3_multiplayer" src="https://github.com/user-attachments/assets/e201c8b6-e232-442f-ab44-c757589c5c75" />
+
 **ABOUT**
 
 I adore Mass Effect and have been enjoying modding my game and improving my FemShep for many years!
