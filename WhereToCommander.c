@@ -12,24 +12,28 @@
 
 /* ---- name, credits, and the levels used when the ini doesn't say otherwise -------- */
 #define APP_NAME "Where To, Commander?"
-#define VERSION  "1.5.1"
+#define VERSION  "1.6"
 enum { AMBIENCE = 50, EFFECTS = 75 };
 static const int MIX[5] = { 60, 50, 130, 100, 10 };                       /* drone, rumble, pad, strings, wind */
 
 /* ---- what each button runs ------------------------------------------------------- */
-static const struct { const WCHAR *ini, *exe, *args; const char *year; float r, a; } GAME[3] = {
+static const struct { const WCHAR *ini, *exe, *args; const char *year, *title, *mark; float r, a; } GAME[4] = {
   { L"ME1", L"ME1\\Binaries\\Win64\\MassEffect1.exe",
-    L"-NoHomeDir -SeekFreeLoadingPCConsole -Subtitles 20 -OVERRIDELANGUAGE=INT", "2183 CE", 196, 4.05f },
+    L"-NoHomeDir -SeekFreeLoadingPCConsole -Subtitles 20 -OVERRIDELANGUAGE=INT", "2183 CE", "MASS EFFECT", "1", 196, 4.05f },
   { L"ME2", L"ME2\\Binaries\\Win64\\MassEffect2.exe",
-    L"-NoHomeDir -SeekFreeLoadingPCConsole -Subtitles 20 -OVERRIDELANGUAGE=INT", "2185 CE", 128, 2.75f },
+    L"-NoHomeDir -SeekFreeLoadingPCConsole -Subtitles 20 -OVERRIDELANGUAGE=INT", "2185 CE", "MASS EFFECT", "2", 128, 2.75f },
   { L"ME3", L"ME3\\Binaries\\Win64\\MassEffect3.exe",
-    L"-NoHomeDir -SeekFreeLoadingPCConsole -Subtitles 20 -language=INT",         "2186 CE", 188, 1.30f },
+    L"-NoHomeDir -SeekFreeLoadingPCConsole -Subtitles 20 -language=INT",         "2186 CE", "MASS EFFECT", "3", 188, 1.30f },
+  { L"LMP", L"LMP\\Binaries\\Win64\\MassEffectMultiplayer.exe",             /* ME3Tweaks' multiplayer: only shown if it's there */
+    L"-NoHomeDir -SeekFreeLoadingPCConsole -Subtitles 20 -language=INT",         "2186 CE", "MULTIPLAYER", "MP", 205, 1.95f },
 };                                                              /* r, a: place on the map */
 
 /* ---- layout, in units of a 960 x 540 window -------------------------------------- */
-enum { VW = 960, VH = 540, BX = 40, BY = 138, BW = 336, BH = 88, STEP = 104,   /* buttons   */
+enum { VW = 960, VH = 540, BX = 40, BY = 138, BW = 336,                        /* buttons   */
        GX0 = 376, GY0 = 60, GX1 = 960, GY1 = 452,                              /* galaxy    */
-       CELL = 4, LW = VW / CELL, LH = VH / CELL, STARS = 11000 };
+       CELL = 4, LW = VW / CELL, LH = VH / CELL, STARS = 11000,
+       CLOSE = 10, ABOUT = 11, MUTE = 12 };                                    /* the small buttons, after the games in hit() */
+static int games = 3, BH = 88, STEP = 104;                                     /* four shorter ones fit the same space */
 static const float CX = 664, CY = 252, TILT = .46f, ROLL = -.20f, RMAX = 262;
 
 typedef struct { float r, g, b; } RGBF;
@@ -37,14 +41,14 @@ static const RGBF HOLO = { 92, 190, 255 }, ICE = { 214, 238, 255 }, EMBER = { 25
 
 static HWND wnd;  static HANDLE proc;
 static int W, H, sel, heard, down = -1, launched = -1, hidden, closeAfter, front, muted, about, wine, floating, alpha;
-static float S = 1, lit[3], spin, topLit[3], aboutLit, bedGain;
+static float S = 1, lit[4], spin, topLit[3], aboutLit, bedGain;
 static DWORD last, launchTime, launchWait, startTime, frontTime, fadeTime;
 static DWORD *fb, *bg;                       /* frame, and the part of it that never moves */
 static float *acc, *low, *tmp;               /* galaxy light: full size, and low-res glow  */
 static unsigned char tone[2048];
 static struct { float x, y, z, r, g, b; } star[STARS];
-static WCHAR path[3][MAX_PATH], args[3][512], ini[MAX_PATH], line[1024], cwd[MAX_PATH];
-static int found[3];
+static WCHAR path[4][MAX_PATH], args[4][512], ini[MAX_PATH], line[1024], cwd[MAX_PATH];
+static int found[4];
 
 /* ---- small helpers --------------------------------------------------------------- */
 static unsigned seed = 2183;
@@ -311,7 +315,7 @@ static void render(void) {
   node(cur, &nx, &ny);
   galaxy(1 + t * t * t * 9, 1 - t * t * .8f, nx, ny);
 
-  for (int i = 0; i < 3; i++) {                                          /* destinations on the map */
+  for (int i = 0; i < games; i++) {                                      /* destinations on the map */
     float x, y, k = lit[i], q = 7 + 5 * k;  RGBF c = mixc(HOLO, EMBER, k);
     node(i, &x, &y);
     seg(x, y - 3, x + 3, y, .7f, c, .95f, 3);  seg(x + 3, y, x, y + 3, .7f, c, .95f, 3);
@@ -334,19 +338,20 @@ static void render(void) {
   seg(BX + 1, 46, BX + 1, 54, 1.5f, RED, 1, 0);
   text("WHERE TO, COMMANDER?", BX, 72, 17, 4.6f, .95f, ICE, 1, 7, 0);
 
-  for (int i = 0; i < 3; i++) {
-    float y = (float)(BY + i * STEP), k = lit[i], dim = found[i] ? 1 : .45f;
+  for (int i = 0; i < games; i++) {
+    float y = (float)(BY + i * STEP), k = lit[i], dim = found[i] ? 1 : .45f, top = (BH - 38) / 2.f, cap = games > 3 ? 36 : 46;
     int press = down == i || launched == i;  RGBF c = mixc(HOLO, EMBER, k);
-    char n[2] = { (char)('1' + i), 0 };
     panel(BX, y, BW, BH, 16, mixc((RGBF){ 22, 70, 112 }, press ? (RGBF){ 214, 96, 30 } : (RGBF){ 146, 60, 22 }, k), .55f + .2f * k, .35f);
     outline(BX, y, BW, BH, 16, .5f + .3f * k, c, .55f + .45f * k, 7 * k);
     seg(BX + 1.5f, y + 10, BX + 1.5f, y + BH - 26, 1.5f, c, .5f + .5f * k, 0);
-    text("MASS EFFECT", BX + 24, y + 25, 17, 4.4f, .5f + .55f, mixc(ICE, (RGBF){ 255, 255, 255 }, k), dim, 0, 0);
-    text(launched == i ? "LAUNCHING" : found[i] ? GAME[i].year : "NOT FOUND", BX + 24, y + 54, 9, 5, .6f, found[i] ? c : mixc((RGBF){ 255, 92, 88 }, ICE, k), 1, 0, 0);
-    text(n, BX + BW - 24, y + 21, 46, 0, 2.4f, mixc(HOLO, (RGBF){ 255, 255, 255 }, k), (.55f + .45f * k) * dim, 9 * k, 1);
+    text(GAME[i].title, BX + 24, y + top, 17, 4.4f, .5f + .55f, mixc(ICE, (RGBF){ 255, 255, 255 }, k), dim, 0, 0);
+    text(launched == i ? "LAUNCHING" : found[i] ? GAME[i].year : "NOT FOUND", BX + 24, y + top + 29, 9, 5, .6f, found[i] ? c : mixc((RGBF){ 255, 92, 88 }, ICE, k), 1, 0, 0);
+    float edge = BX + BW - 24;                                           /* centre 1 over 2 and 3; MP keeps to the right edge */
+    if (i < 3) edge -= (text("2", 0, 0, cap, 0, 0, c, 0, 0, 0) - text(GAME[i].mark, 0, 0, cap, 0, 0, c, 0, 0, 0)) / 2;
+    text(GAME[i].mark, edge, y + (BH - cap) / 2, cap, i > 2 ? 6 : 0, 2.4f, mixc(HOLO, (RGBF){ 255, 255, 255 }, k), (.55f + .45f * k) * dim, 9 * k, 1);
   }
 
-  if (!(found[0] | found[1] | found[2])) {
+  if (!(found[0] | found[1] | found[2] | found[3])) {
     text("NO GAMES FOUND", 924, 458, 9, 5, .6f, (RGBF){ 255, 92, 88 }, 1, 0, 1);
     text("PUT THIS IN THE FOLDER THAT HOLDS ME1, ME2 AND ME3", 924, 476, 7.5f, 4.6f, .5f, HOLO, .9f, 0, 1);
   } else {                                                               /* what the selected button will run */
@@ -369,7 +374,7 @@ static void render(void) {
       text(row, 924, y, 7.5f, 4.6f, .5f, HOLO, .9f, 0, 1);  y += 15;
     }
   }
-  text("1-3 OR ENTER TO LAUNCH", BX, 484, 7.5f, 4.6f, .5f, HOLO, .75f, 0, 0);
+  text(games > 3 ? "1-4 OR ENTER TO LAUNCH" : "1-3 OR ENTER TO LAUNCH", BX, 484, 7.5f, 4.6f, .5f, HOLO, .75f, 0, 0);
   text("ESC TO QUIT", BX, 499, 7.5f, 4.6f, .5f, HOLO, .75f, 0, 0);
 
   topButtons();
@@ -631,7 +636,7 @@ static void findGames(void) {
   for (int up = 0; ; up++) {                                             /* our folder, then the ones above it */
     int any = 0;
     for (int in = 1; in >= 0 && !any; in--)                              /* in each, look inside "Game" first: Steam and EA use it */
-      for (int i = 0; i < 3; i++) {
+      for (int i = 0; i < 4; i++) {
         e = put(path[i], path[i] + MAX_PATH, root);
         if (e > path[i] && e[-1] != '\\') e = put(e, path[i] + MAX_PATH, L"\\");
         if (in) e = put(e, path[i] + MAX_PATH, L"Game\\");
@@ -643,8 +648,10 @@ static void findGames(void) {
     if (s == root) break;
     *s = 0;
   }
-  for (int i = 0; i < 3; i++) GetPrivateProfileStringW(GAME[i].ini, L"Args", GAME[i].args, args[i], 512, ini);
-  for (sel = 0; sel < 2 && !found[sel]; sel++) ;
+  if (!GetPrivateProfileIntW(L"Launcher", L"Multiplayer", 1, ini)) found[3] = 0;
+  if (found[3]) games = 4, BH = 65, STEP = 77;
+  for (int i = 0; i < 4; i++) GetPrivateProfileStringW(GAME[i].ini, L"Args", GAME[i].args, args[i], 512, ini);
+  for (sel = 0; sel < games - 1 && !found[sel]; sel++) ;
   if (!found[sel]) sel = 0;
   heard = sel;
 }
@@ -697,10 +704,10 @@ static void gameClosed(void) {
 }
 
 /* ---- window ---------------------------------------------------------------------- */
-static int hit(int px, int py) {                                         /* 0-2 game, 3 close, 4 about, 5 mute, -1 nothing */
+static int hit(int px, int py) {                                         /* a game, CLOSE, ABOUT, MUTE, or -1 for nothing */
   float x = px / S, y = py / S;
-  if (x >= 830 && x < 938 && y >= 21 && y < 57) return 5 - (int)((x - 830) / 36);
-  if (x >= BX && x < BX + BW) for (int i = 0; i < 3; i++) if (y >= BY + i * STEP && y < BY + i * STEP + BH) return i;
+  if (x >= 830 && x < 938 && y >= 21 && y < 57) return MUTE - (int)((x - 830) / 36);
+  if (x >= BX && x < BX + BW) for (int i = 0; i < games; i++) if (y >= BY + i * STEP && y < BY + i * STEP + BH) return i;
   return -1;
 }
 static void mute(void) { muted ^= 1;  WritePrivateProfileStringW(L"Launcher", L"Mute", muted ? L"1" : L"0", ini); }
@@ -720,8 +727,8 @@ static void tick(void) {
     int held = padRead(now), hit = held & ~padWas;  padWas = held;
     if (about) { if (hit & PRESS) about = 0; }
     else {
-      if (hit & UP) sel = (sel + 2) % 3;
-      if (hit & DOWN) sel = (sel + 1) % 3;
+      if (hit & UP) sel = (sel + games - 1) % games;
+      if (hit & DOWN) sel = (sel + 1) % games;
       if (hit & PRESS) launch(sel);
     }
   } else padWas = UP | DOWN | PRESS;
@@ -729,9 +736,9 @@ static void tick(void) {
   if (launched < 0 && was < .004f && (skip ^= 1) && now - last < 60) return;   /* idle: half rate is plenty for the drift */
   dt = clampf((now - last) / 1000.f, 0, .1f);  last = now;  was = 0;
   spin -= dt * (launched < 0 ? .022f : .022f + clampf((float)(now - launchTime), 0, 1400) * .0009f);
-  for (int i = 0; i < 3; i++) { moved = (i == (launched < 0 ? sel : launched)) - lit[i];  lit[i] += moved * clampf(dt * 11, 0, 1);  was += fabsf(moved); }
+  for (int i = 0; i < games; i++) { moved = (i == (launched < 0 ? sel : launched)) - lit[i];  lit[i] += moved * clampf(dt * 11, 0, 1);  was += fabsf(moved); }
   GetCursorPos(&p);  ScreenToClient(wnd, &p);
-  for (int i = 0; i < 3; i++) { moved = (!about && hit(p.x, p.y) == 3 + i) - topLit[i];  topLit[i] += moved * clampf(dt * 14, 0, 1);  was += fabsf(moved); }
+  for (int i = 0; i < 3; i++) { moved = (!about && hit(p.x, p.y) == CLOSE + i) - topLit[i];  topLit[i] += moved * clampf(dt * 14, 0, 1);  was += fabsf(moved); }
   moved = about - aboutLit;  aboutLit += moved * clampf(dt * 12, 0, 1);  was += fabsf(moved);
   render();  InvalidateRect(wnd, 0, FALSE);
   if (launched >= 0 && !proc) { if (now - launchTime > launchWait) startGame(); }
@@ -755,13 +762,13 @@ static LRESULT CALLBACK proc_(HWND w, UINT m, WPARAM wp, LPARAM lp) {
   case WM_NCLBUTTONDBLCLK: return 0;
   case WM_NCLBUTTONDOWN: setFloat(0);  break;
   case WM_SETCURSOR:   if (LOWORD(lp) == HTCLIENT && !about) { SetCursor(LoadCursorW(0, (LPCWSTR)IDC_HAND)); return 1; } break;
-  case WM_MOUSEMOVE:   h = hit(x, y);  if (h >= 0 && h < 3 && launched < 0 && !about) sel = h;  return 0;
+  case WM_MOUSEMOVE:   h = hit(x, y);  if (h >= 0 && h < games && launched < 0 && !about) sel = h;  return 0;
   case WM_LBUTTONDOWN: setFloat(0);  down = about ? 9 : hit(x, y);  SetCapture(w);  return 0;
   case WM_LBUTTONUP:   h = hit(x, y);  ReleaseCapture();
                        if (down == 9) about = 0;                          /* a click anywhere closes About */
                        else if (h == down) switch (h) {
-                         case 3: DestroyWindow(w); break;   case 4: about = 1; break;   case 5: mute(); break;
-                         case 0: case 1: case 2: launch(h);
+                         case CLOSE: DestroyWindow(w); break;   case ABOUT: about = 1; break;   case MUTE: mute(); break;
+                         default: if (h >= 0) launch(h);
                        }
                        down = -1;  return 0;
   case WM_KEYDOWN:     setFloat(0);
@@ -769,11 +776,11 @@ static LRESULT CALLBACK proc_(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     else if (wp == VK_ESCAPE) DestroyWindow(w);
     else if (wp == 'M') mute();
     else if (launched < 0) {
-      if (wp == VK_DOWN || wp == VK_TAB) sel = (sel + 1) % 3;
-      else if (wp == VK_UP) sel = (sel + 2) % 3;
+      if (wp == VK_DOWN || wp == VK_TAB) sel = (sel + 1) % games;
+      else if (wp == VK_UP) sel = (sel + games - 1) % games;
       else if (wp == VK_RETURN || wp == VK_SPACE) launch(sel);
-      else if (wp >= '1' && wp <= '3') launch((int)wp - '1');
-      else if (wp >= VK_NUMPAD1 && wp <= VK_NUMPAD1 + 2) launch((int)wp - VK_NUMPAD1);
+      else if (wp >= '1' && wp < '1' + (WPARAM)games) launch((int)wp - '1');
+      else if (wp >= VK_NUMPAD1 && wp < VK_NUMPAD1 + (WPARAM)games) launch((int)wp - VK_NUMPAD1);
     }
     return 0;
   case WM_DESTROY:     soundClose();  PostQuitMessage(0);  return 0;
