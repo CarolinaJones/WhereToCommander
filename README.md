@@ -66,4 +66,3 @@ Mass Effect is a trademark of its owner. No game artwork or audio is included.
 Thank you to all, in this amazing community of modders! I am not worthy! :-)
 
 Enjoy! x
-<img width="1920" height="1080" alt="Screenshot_3_multiplayer" src="https://github.com/user-attachments/assets/865db967-6e20-4ced-a5eb-229b4881f5c0" />
