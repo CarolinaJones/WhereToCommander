@@ -5,7 +5,7 @@
 *'Three buttons, one galaxy map, and straight into the game.
 Four, if you have ME3Tweaks' Legendary Edition Multiplayer installed.'*
 
-<img width="1920" height="1080" alt="Screenshot_3_multiplayer" src="https://github.com/user-attachments/assets/e201c8b6-e232-442f-ab44-c757589c5c75" />
+<img width="1920" height="1080" alt="Screenshot_3_multiplayer" src="https://github.com/user-attachments/assets/9b6cc303-a4f5-4b84-bba4-1551b156c8ba" />
 
 **ABOUT**
 
@@ -34,6 +34,11 @@ This is a simple exe and ini file, written in C that does not require any extern
 
 The game starts when the launch sound has finished, about five seconds. The launcher stays up until the game is in front, hides while you play, and comes back afterwards.
 
+**LANGUAGE**
+  - Click the two letters at the top right (EN to begin with) and choose. It applies to every game that has that language; the panel names any that don't, and they start in English.
+  - "English voices" keeps the original voices, with subtitles and menus in your language.
+  - Turn subtitles on in the game's own options. The launcher itself is only in English.
+
 **SETTINGS (WhereToCommander.ini)**
 -   Window size, volumes, the sound mix, and the switches each game is started with.
 -   The ambience and its mix can be changed while it is running: save the file and listen.
@@ -61,3 +66,4 @@ Mass Effect is a trademark of its owner. No game artwork or audio is included.
 Thank you to all, in this amazing community of modders! I am not worthy! :-)
 
 Enjoy! x
+<img width="1920" height="1080" alt="Screenshot_3_multiplayer" src="https://github.com/user-attachments/assets/865db967-6e20-4ced-a5eb-229b4881f5c0" />
