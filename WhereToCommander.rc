@@ -1,8 +1,8 @@
 1 ICON "WhereToCommander.ico"
 1 24 "WhereToCommander.manifest"
 1 VERSIONINFO
-FILEVERSION 1,6,0,0
-PRODUCTVERSION 1,6,0,0
+FILEVERSION 1,7,0,0
+PRODUCTVERSION 1,7,0,0
 FILEOS 0x40004
 FILETYPE 1
 BEGIN
@@ -13,7 +13,7 @@ BEGIN
       VALUE "CompanyName", "Carolina Jones"
       VALUE "Comments", "Unofficial fan project"
       VALUE "FileDescription", "Where To, Commander? - launcher for Mass Effect Legendary Edition"
-      VALUE "FileVersion", "1.6"
+      VALUE "FileVersion", "1.7"
       VALUE "ProductName", "Where To, Commander?"
       VALUE "OriginalFilename", "WhereToCommander.exe"
     END

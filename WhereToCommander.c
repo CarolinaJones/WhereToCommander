@@ -12,27 +12,36 @@
 
 /* ---- name, credits, and the levels used when the ini doesn't say otherwise -------- */
 #define APP_NAME "Where To, Commander?"
-#define VERSION  "1.6"
+#define VERSION  "1.7"
 enum { AMBIENCE = 50, EFFECTS = 75 };
 static const int MIX[5] = { 60, 50, 130, 100, 10 };                       /* drone, rumble, pad, strings, wind */
 
 /* ---- what each button runs ------------------------------------------------------- */
-static const struct { const WCHAR *ini, *exe, *args; const char *year, *title, *mark; float r, a; } GAME[4] = {
-  { L"ME1", L"ME1\\Binaries\\Win64\\MassEffect1.exe",
-    L"-NoHomeDir -SeekFreeLoadingPCConsole -Subtitles 20 -OVERRIDELANGUAGE=INT", "2183 CE", "MASS EFFECT", "1", 196, 4.05f },
-  { L"ME2", L"ME2\\Binaries\\Win64\\MassEffect2.exe",
-    L"-NoHomeDir -SeekFreeLoadingPCConsole -Subtitles 20 -OVERRIDELANGUAGE=INT", "2185 CE", "MASS EFFECT", "2", 128, 2.75f },
-  { L"ME3", L"ME3\\Binaries\\Win64\\MassEffect3.exe",
-    L"-NoHomeDir -SeekFreeLoadingPCConsole -Subtitles 20 -language=INT",         "2186 CE", "MASS EFFECT", "3", 188, 1.30f },
-  { L"LMP", L"LMP\\Binaries\\Win64\\MassEffectMultiplayer.exe",             /* ME3Tweaks' multiplayer: only shown if it's there */
-    L"-NoHomeDir -SeekFreeLoadingPCConsole -Subtitles 20 -language=INT",         "2186 CE", "MULTIPLAYER", "MP", 205, 1.95f },
+static const struct { const WCHAR *ini, *exe; const char *year, *title, *mark; float r, a; } GAME[4] = {
+  { L"ME1", L"ME1\\Binaries\\Win64\\MassEffect1.exe",          "2183 CE", "MASS EFFECT", "1",  196, 4.05f },
+  { L"ME2", L"ME2\\Binaries\\Win64\\MassEffect2.exe",          "2185 CE", "MASS EFFECT", "2",  128, 2.75f },
+  { L"ME3", L"ME3\\Binaries\\Win64\\MassEffect3.exe",          "2186 CE", "MASS EFFECT", "3",  188, 1.30f },
+  { L"LMP", L"LMP\\Binaries\\Win64\\MassEffectMultiplayer.exe", "2186 CE", "MULTIPLAYER", "MP", 205, 1.95f },   /* ME3Tweaks' multiplayer: only shown if it's there */
 };                                                              /* r, a: place on the map */
+#define SWITCHES L"-NoHomeDir -SeekFreeLoadingPCConsole -Subtitles 20 "  /* then the language, which each game spells its own way */
+
+/* Codes for ME1, for ME2, and for ME3 and LMP: first with the language's own voices, then with English ones. */
+static const struct { const char *name, *tag; const WCHAR *ini, *code[2][3]; } LANG[8] = {
+  { "ENGLISH",  "EN", L"INT", { { L"INT",  L"INT", L"INT" }, { L"INT", L"INT", L"INT" } } },
+  { "FRENCH",   "FR", L"FRA", { { L"FR",   L"FRA", L"FRA" }, { L"FE",  L"FRE", L"FRE" } } },
+  { "GERMAN",   "DE", L"DEU", { { L"DE",   L"DEU", L"DEU" }, { L"GE",  L"DEE", L"DEE" } } },
+  { "ITALIAN",  "IT", L"ITA", { { L"IT",   L"ITA", L"ITA" }, { L"IE",  L"ITE", L"ITE" } } },
+  { "SPANISH",  "ES", L"ESN", { { L"ES",   L"ESN", L"ESN" }, { L"ES",  L"ESN", L"ESN" } } },   /* these four have few or no voices */
+  { "POLISH",   "PL", L"POL", { { L"PLPC", L"POL", L"POL" }, { L"PL",  L"POE", L"POL" } } },   /* of their own */
+  { "RUSSIAN",  "RU", L"RUS", { { L"RA",   L"RUS", L"RUS" }, { L"RU",  L"RUS", L"RUS" } } },
+  { "JAPANESE", "JA", L"JPN", { { L"JA",   L"JPN", L"JPN" }, { L"JA",  L"JPN", L"JPN" } } },
+};
 
 /* ---- layout, in units of a 960 x 540 window -------------------------------------- */
 enum { VW = 960, VH = 540, BX = 40, BY = 138, BW = 336,                        /* buttons   */
        GX0 = 376, GY0 = 60, GX1 = 960, GY1 = 452,                              /* galaxy    */
        CELL = 4, LW = VW / CELL, LH = VH / CELL, STARS = 11000,
-       CLOSE = 10, ABOUT = 11, MUTE = 12 };                                    /* the small buttons, after the games in hit() */
+       CLOSE = 10, ABOUT = 11, MUTE = 12, TONGUE = 13 };                       /* the small buttons, after the games in hit() */
 static int games = 3, BH = 88, STEP = 104;                                     /* four shorter ones fit the same space */
 static const float CX = 664, CY = 252, TILT = .46f, ROLL = -.20f, RMAX = 262;
 
@@ -40,15 +49,16 @@ typedef struct { float r, g, b; } RGBF;
 static const RGBF HOLO = { 92, 190, 255 }, ICE = { 214, 238, 255 }, EMBER = { 255, 132, 48 }, RED = { 226, 42, 46 };
 
 static HWND wnd;  static HANDLE proc;
-static int W, H, sel, heard, down = -1, launched = -1, hidden, closeAfter, front, muted, about, wine, floating, alpha;
-static float S = 1, lit[4], spin, topLit[3], aboutLit, bedGain;
+static int W, H, sel, heard, down = -1, launched = -1, hidden, closeAfter, front, muted, about, panelWas, lang, english, over, wine, floating, alpha;
+static float S = 1, lit[4], spin, topLit[4], aboutLit, bedGain;
 static DWORD last, launchTime, launchWait, startTime, frontTime, fadeTime;
 static DWORD *fb, *bg;                       /* frame, and the part of it that never moves */
 static float *acc, *low, *tmp;               /* galaxy light: full size, and low-res glow  */
 static unsigned char tone[2048];
 static struct { float x, y, z, r, g, b; } star[STARS];
 static WCHAR path[4][MAX_PATH], args[4][512], ini[MAX_PATH], line[1024], cwd[MAX_PATH];
-static int found[4];
+static int found[4], own[4], lacks[4];       /* game there; has its own Args= line; hasn't the chosen language */
+static unsigned char known[4][8][2];         /* language files looked for so far: 0 not yet, 1 there, 2 not */
 
 /* ---- small helpers --------------------------------------------------------------- */
 static unsigned seed = 2183;
@@ -273,6 +283,7 @@ static void galaxy(float zoom, float fade, float nx, float ny) {
 
 /* ---- the three small buttons, and the About panel -------------------------------- */
 static void topButtons(void) {
+  text(LANG[lang].tag, 814.5f, 33.5f, 11, 3, .8f, mixc(HOLO, EMBER, topLit[3]), .95f, 4 * topLit[3], 1);   /* same gap as the others */
   RGBF c = mixc(HOLO, EMBER, topLit[2]);  float g = 4 * topLit[2], a = muted ? .5f : .95f;
   static const float SPK[7][2] = { { 840, 36 }, { 843.5f, 36 }, { 848.5f, 31.5f }, { 848.5f, 46.5f }, { 843.5f, 42 }, { 840, 42 }, { 840, 36 } };
   for (int i = 0; i < 6; i++) seg(SPK[i][0], SPK[i][1], SPK[i+1][0], SPK[i+1][1], .8f, c, a, g);
@@ -287,12 +298,17 @@ static void topButtons(void) {
   c = mixc(HOLO, EMBER, topLit[0]);  g = 4 * topLit[0];                   /* x */
   seg(914.5f, 33.5f, 925.5f, 44.5f, .8f, c, .95f, g);  seg(925.5f, 33.5f, 914.5f, 44.5f, .8f, c, .95f, g);
 }
-static void aboutPanel(float k) {
-  const float X = 190, Y = 100, B = 580, D = 340, L = X + 40, R = X + B - 40;  float cap = 36, w;
+enum { PX = 190, PY = 100, PW = 580, PH = 340 };                          /* both panels */
+static void panelBack(float k) {
+  const float X = PX, Y = PY, B = PW, D = PH;
   for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) blend(x, y, (RGBF){ 2, 5, 10 }, .62f * k);
   panel(X, Y, B, D, 24, (RGBF){ 5, 13, 24 }, .92f * k, 1);  panel(X, Y, B, D, 24, (RGBF){ 22, 70, 112 }, .42f * k, .3f);
   outline(X, Y, B, D, 24, .7f, HOLO, .9f * k, 7);
   seg(X + 1.5f, Y + 14, X + 1.5f, Y + D - 40, 1.5f, EMBER, k, 0);
+}
+static void aboutPanel(float k) {
+  const float Y = PY, L = PX + 40, R = PX + PW - 40;  float cap = 36, w;
+  panelBack(k);
   w = text(APP_NAME, 0, 0, cap, 5, 0, ICE, 0, 0, 0);  if (w > R - L) cap *= (R - L) / w;
   text(APP_NAME, L, Y + 66 - cap, cap, 5, 1.5f, ICE, k, 10, 0);
   text("VERSION " VERSION, R, Y + 273, 14, 4.6f, .9f, EMBER, k, 0, 1);
@@ -305,6 +321,46 @@ static void aboutPanel(float k) {
   seg(L, Y + 258, R, Y + 258, .5f, HOLO, .5f * k, 0);
   text("UNOFFICIAL FAN PROJECT", L, Y + 276, 11, 4.4f, .7f, HOLO, k, 0, 0);
   text("NOT MADE OR ENDORSED BY EA OR BIOWARE", L, Y + 296, 11, 4.4f, .7f, HOLO, k, 0, 0);
+}
+
+static int has(int l) {                                                  /* does any game have it? Yes, until we know otherwise */
+  for (int g = 0; g < 4; g++) if (found[g] && (known[g][l][0] != 2 || (!g && known[0][l][1] != 2))) return 1;
+  return !l;
+}
+static int langAt(float x, float y) {                                    /* 0-7 a language, 8 the voices switch, or -1 */
+  int c = (int)((x - (PX + 40)) / 258), n = (int)((y - (PY + 98)) / 36);
+  if (x < PX + 40 || x >= PX + PW - 40) return -1;
+  if (y >= PY + 98 && y < PY + 98 + 4 * 36) return c * 4 + n;
+  return y >= PY + 262 && y < PY + 292 ? 8 : -1;
+}
+static int voicesDiffer(void) {                                          /* does the switch change anything for this language? */
+  for (int g = 0; g < 3; g++) if (LANG[lang].code[0][g] != LANG[lang].code[1][g] && (found[g] || (g == 2 && found[3]))) return 1;
+  return 0;
+}
+static void langPanel(float k) {
+  const float Y = PY, L = PX + 40, R = PX + PW - 40;  int on = english || !voicesDiffer(), can = voicesDiffer();
+  panelBack(k);
+  text("LANGUAGE", L, Y + 32, 24, 5, 1.3f, ICE, k, 8, 0);
+  text("FOR ALL THE GAMES", R, Y + 45, 11, 4.4f, .7f, HOLO, k, 0, 1);
+  seg(L, Y + 78, R, Y + 78, .5f, HOLO, .5f * k, 0);
+  for (int i = 0; i < 8; i++) {
+    float x = L + (i / 4) * 258, y = Y + 98 + (i % 4) * 36, a = (has(i) ? 1 : .4f) * k;  RGBF c = i == lang ? EMBER : HOLO;
+    if (i == lang) { panel(x, y, 242, 30, 9, (RGBF){ 150, 62, 18 }, .5f * k, .35f);  outline(x, y, 242, 30, 9, .6f, EMBER, .95f * k, 5); }
+    else if (i == over && has(i)) outline(x, y, 242, 30, 9, .5f, HOLO, .7f * k, 0);
+    text(LANG[i].name, x + 14, y + 8.5f, 13, 4.6f, .9f, i == lang ? ICE : mixc(HOLO, ICE, has(i) ? .6f : 0), a, 0, 0);
+    text(has(i) ? LANG[i].tag : "NOT INSTALLED", x + 228, y + (has(i) ? 9.5f : 11), has(i) ? 11 : 8, 4.4f, .6f, c, a, 0, 1);
+  }
+  seg(L, Y + 250, R, Y + 250, .5f, HOLO, .5f * k, 0);
+  { float a = (can ? 1 : .4f) * k, y = Y + 270;  RGBF c = can && over == 8 ? EMBER : HOLO;
+    outline(L + 1, y, 14, 14, 0, .6f, c, a, 0);
+    if (on) { seg(L + 4, y + 7, L + 7, y + 10.5f, 1.1f, EMBER, a, 3);  seg(L + 7, y + 10.5f, L + 12, y + 3.5f, 1.1f, EMBER, a, 3); }
+    text("ENGLISH VOICES", L + 28, y + .5f, 13, 4.6f, .9f, mixc(HOLO, ICE, .6f), a, 0, 0);
+    if (can) y += 3, text("SUBTITLES AND MENUS IN", R - 9 - text(LANG[lang].name, R, y, 8, 4.4f, .55f, HOLO, a, 0, 1), y, 8, 4.4f, .55f, HOLO, a, 0, 1);
+    else text("THE ONLY VOICES THERE ARE", R, y + 3, 8, 4.4f, .55f, HOLO, a, 0, 1); }
+  text("CLICK ANYWHERE ELSE TO CLOSE", L, Y + 308, 8, 4.4f, .55f, HOLO, .75f * k, 0, 0);
+  { char a[48] = "ENGLISH FOR ";  int n = 12;                            /* the games that don't have it */
+    for (int g = 0; g < 4; g++) if (lacks[g]) { if (n > 12) a[n++] = ' ';  for (int j = 0; j < 3; j++) a[n++] = (char)GAME[g].ini[j]; }
+    a[n] = 0;  if (n > 12) text(a, R, Y + 308, 8, 4.4f, .55f, EMBER, k, 0, 1); }
 }
 
 /* ---- one frame ------------------------------------------------------------------- */
@@ -378,7 +434,7 @@ static void render(void) {
   text("ESC TO QUIT", BX, 499, 7.5f, 4.6f, .5f, HOLO, .75f, 0, 0);
 
   topButtons();
-  if (aboutLit > .01f) aboutPanel(aboutLit);
+  if (aboutLit > .01f) { if (panelWas == 2) langPanel(aboutLit); else aboutPanel(aboutLit); }
 }
 
 /* ---- sound: synthesised here, nothing recorded or sampled ------------------------- */
@@ -386,7 +442,8 @@ enum { RATE = 44100, CHUNK = RATE / 10, QUEUE = 5, MOVE = 0, SELECT = 1 };
 static HWAVEOUT bed, voice[2];               /* the background, and two players that take turns for button sounds */
 static WAVEHDR bedHdr[QUEUE], voiceHdr[2];
 static short bedPcm[QUEUE][CHUNK * 2], *fx[2];
-static int bedVol, fxVol, bedNext, voiceNext, soundOn;
+static int bedVol, fxVol, bedNext, voiceNext, soundOn, away;             /* away: how many ticks another app has been in front */
+static HANDLE feeder;  static volatile int feeding;
 static const int FXLEN[2] = { RATE * 9 / 10, RATE * 48 / 10 };
 
 static float osc(float *ph, float f) { *ph += f / RATE;  if (*ph >= 1) *ph -= 1;  return sinf(*ph * 6.2831853f); }
@@ -450,7 +507,7 @@ static void bedFill(short *out) {
   static HALL space;  static int wait;
   static float set[LAYERS], lev[LAYERS], vol, volSet, ph[4][2], air[2][2], deep[2][4], sweep, swell1, swell2, open, gT = 3, gF, gPh, gPan, gAge = 9;
   static struct { float t, len, f, amp, pan, ph, s[3], l[2], r[2]; } v[5];
-  float target = front && launched < 0 && !muted ? 1.f : 0.f;
+  float target = away < 12 && launched < 0 && !muted ? 1.f : 0.f;        /* not at once: a click can take the focus away for a moment */
   if (target == 0 && bedGain == 0) { memset(out, 0, CHUNK * 4);  wait = 0;  return; }
   if (--wait < 0) {
     wait = 9;  volSet = clampf(GetPrivateProfileIntW(L"Launcher", L"Ambience", AMBIENCE, ini) * .01f, 0, 3);
@@ -553,6 +610,8 @@ static void soundPump(void) {                                            /* top 
     bedNext = (bedNext + 1) % QUEUE;
   }
 }
+/* The background has a thread to itself. Whatever holds the window up, such as macOS switching apps, can't make it run dry. */
+static DWORD WINAPI feed(LPVOID unused) { (void)unused;  while (feeding) { soundPump();  Sleep(20); }  return 0; }
 static void soundOpen(void) {
   WAVEFORMATEX wf = { WAVE_FORMAT_PCM, 2, RATE, RATE * 4, 4, 16, 0 };
   soundOn = 1;  bedNext = 0;  bedGain = 0;
@@ -563,8 +622,10 @@ static void soundOpen(void) {
     memset(&bedHdr[i], 0, sizeof(WAVEHDR));  bedHdr[i].lpData = (LPSTR)bedPcm[i];  bedHdr[i].dwBufferLength = CHUNK * 4;
     waveOutPrepareHeader(bed, &bedHdr[i], sizeof(WAVEHDR));
   }
+  feeding = 1;  feeder = CreateThread(0, 0, feed, 0, 0, 0);
 }
 static void soundClose(void) {                                           /* leave the audio device free for the game */
+  if (feeder) { feeding = 0;  WaitForSingleObject(feeder, INFINITE);  CloseHandle(feeder);  feeder = 0; }
   for (int i = 0; i < 2; i++) if (voice[i]) {
     waveOutReset(voice[i]);  if (voiceHdr[i].lpData) waveOutUnprepareHeader(voice[i], &voiceHdr[i], sizeof(WAVEHDR));
     waveOutClose(voice[i]);  voice[i] = 0;  memset(&voiceHdr[i], 0, sizeof(WAVEHDR));
@@ -618,6 +679,41 @@ static int padRead(DWORD now) {
 }
 
 /* ---- finding and starting the games ---------------------------------------------- */
+static int there(int g, const WCHAR *a, const WCHAR *b, const WCHAR *c) { /* is this file in the game's CookedPCConsole folder? */
+  static WCHAR f[MAX_PATH + 64];  WCHAR *e = f, *const end = f + MAX_PATH + 64;
+  if (!found[g]) return 0;
+  e = put(e, end, path[g]);
+  for (const WCHAR *q = GAME[g].exe; *q; q++) e--;                       /* back to the folder that holds the games */
+  e = put(e, end, GAME[g].ini);  e = put(e, end, L"\\BioGame\\CookedPCConsole\\");
+  e = put(e, end, a);  e = put(e, end, b);  put(e, end, c);
+  return GetFileAttributesW(f) != INVALID_FILE_ATTRIBUTES;
+}
+static int look(int g, int l, int v) {
+  unsigned char *k = &known[g][l][v];
+  if (!*k) *k = (g ? there(g, L"BIOGame_", LANG[l].ini, L".tlk") : there(0, L"Startup_", LANG[l].code[v][0], L".pcc")) ? 1 : 2;
+  return *k == 1;
+}
+static void lookAhead(void) {                                            /* one file at a time, so opening the panel never has to wait */
+  static int n;                                                          /* for a slow disk                                           */
+  for (; n < 64; n++) {
+    int g = n >> 4, l = n >> 1 & 7, v = n & 1;
+    if (l && found[g] && !(g && v) && !known[g][l][v]) { look(g, l, v);  return; }
+  }
+}
+static const WCHAR *langCode(int g, int l) {                             /* what to ask a game for, or 0 if it doesn't have it */
+  if (!l) return L"INT";
+  if (g) return look(g, l, 0) ? LANG[l].code[english][g < 2 ? g : 2] : 0;
+  for (int v = 0; v < 2; v++) {                                          /* ME1 has separate files for the two kinds of voices */
+    if (look(0, l, english ^ v)) return LANG[l].code[english ^ v][0];
+  }
+  return 0;
+}
+static void setLang(void) {                                              /* a game without the language starts in English */
+  for (int g = 0; g < 4; g++) if (!own[g]) {
+    const WCHAR *c = langCode(g, lang);  lacks[g] = found[g] && !c;  WCHAR *e = args[g], *const end = e + 512;
+    e = put(e, end, SWITCHES);  e = put(e, end, g < 2 ? L"-OVERRIDELANGUAGE=" : L"-language=");  put(e, end, c ? c : L"INT");
+  }
+}
 static void findGames(void) {
   WCHAR root[MAX_PATH], def[MAX_PATH], *e, *s;
   GetModuleFileNameW(0, root, MAX_PATH);
@@ -650,7 +746,11 @@ static void findGames(void) {
   }
   if (!GetPrivateProfileIntW(L"Launcher", L"Multiplayer", 1, ini)) found[3] = 0;
   if (found[3]) games = 4, BH = 65, STEP = 77;
-  for (int i = 0; i < 4; i++) GetPrivateProfileStringW(GAME[i].ini, L"Args", GAME[i].args, args[i], 512, ini);
+  for (int i = 0; i < 4; i++) { GetPrivateProfileStringW(GAME[i].ini, L"Args", L"*", args[i], 512, ini);  own[i] = args[i][0] != '*'; }
+  { WCHAR a[8];  GetPrivateProfileStringW(L"Launcher", L"Language", L"INT", a, 8, ini);
+    for (int i = 0; i < 8; i++) if ((a[0] & ~32) == LANG[i].ini[0] && (a[1] & ~32) == LANG[i].ini[1] && (a[2] & ~32) == LANG[i].ini[2]) lang = i; }
+  english = GetPrivateProfileIntW(L"Launcher", L"EnglishVoices", 0, ini) != 0;
+  setLang();
   for (sel = 0; sel < games - 1 && !found[sel]; sel++) ;
   if (!found[sel]) sel = 0;
   heard = sel;
@@ -704,28 +804,42 @@ static void gameClosed(void) {
 }
 
 /* ---- window ---------------------------------------------------------------------- */
-static int hit(int px, int py) {                                         /* a game, CLOSE, ABOUT, MUTE, or -1 for nothing */
+static int hit(int px, int py) {                                         /* a game, CLOSE, ABOUT, MUTE, TONGUE, or -1 */
   float x = px / S, y = py / S;
-  if (x >= 830 && x < 938 && y >= 21 && y < 57) return MUTE - (int)((x - 830) / 36);
+  if (x >= 786 && x < 938 && y >= 21 && y < 57) return TONGUE - (int)((x - 794) / 36);
   if (x >= BX && x < BX + BW) for (int i = 0; i < games; i++) if (y >= BY + i * STEP && y < BY + i * STEP + BH) return i;
   return -1;
 }
 static void mute(void) { muted ^= 1;  WritePrivateProfileStringW(L"Launcher", L"Mute", muted ? L"1" : L"0", ini); }
+static void openPanel(int n) {
+  if (n == 2 && launched >= 0) return;
+  about = panelWas = n;
+}
+static void pickLang(int l) {                                            /* 0-7 a language, 8 the voices switch */
+  if (l == 8 ? !voicesDiffer() : !has(l) || l == lang) return;
+  if (l == 8) { english ^= 1;  WritePrivateProfileStringW(L"Launcher", L"EnglishVoices", english ? L"1" : L"0", ini); }
+  else { lang = l;  WritePrivateProfileStringW(L"Launcher", L"Language", LANG[l].ini, ini); }
+  setLang();  play(MOVE);
+}
+static void stepLang(int d) { int l = lang;  do l = (l + d + 8) % 8; while (!has(l));  pickLang(l); }
 static void tick(void) {
   static int skip;  static float was;
   DWORD now = GetTickCount();  float dt, moved;  POINT p;
   if (hidden) return;
   front = GetForegroundWindow() == wnd;  if (front) frontTime = now;
-  soundPump();
+  away = front ? 0 : away + 1;  if (!feeder) soundPump();                /* only if the thread couldn't be started */
   if (alpha < 255) {
     if (!fadeTime) fadeTime = now;
     alpha = (int)(255 * ease((float)(now - fadeTime), 0, 500));
     SetLayeredWindowAttributes(wnd, 0, (BYTE)alpha, LWA_ALPHA);
     if (alpha == 255) SetTimer(wnd, 1, 33, 0);
-  }
+  } else if (launched < 0) lookAhead();
   if (front && launched < 0) {                                           /* the pad only counts while we are in front */
     int held = padRead(now), hit = held & ~padWas;  padWas = held;
-    if (about) { if (hit & PRESS) about = 0; }
+    if (about) {
+      if (hit & PRESS) about = 0;
+      else if (about == 2 && (hit & (UP | DOWN))) stepLang(hit & UP ? -1 : 1);
+    }
     else {
       if (hit & UP) sel = (sel + games - 1) % games;
       if (hit & DOWN) sel = (sel + 1) % games;
@@ -738,8 +852,9 @@ static void tick(void) {
   spin -= dt * (launched < 0 ? .022f : .022f + clampf((float)(now - launchTime), 0, 1400) * .0009f);
   for (int i = 0; i < games; i++) { moved = (i == (launched < 0 ? sel : launched)) - lit[i];  lit[i] += moved * clampf(dt * 11, 0, 1);  was += fabsf(moved); }
   GetCursorPos(&p);  ScreenToClient(wnd, &p);
-  for (int i = 0; i < 3; i++) { moved = (!about && hit(p.x, p.y) == CLOSE + i) - topLit[i];  topLit[i] += moved * clampf(dt * 14, 0, 1);  was += fabsf(moved); }
-  moved = about - aboutLit;  aboutLit += moved * clampf(dt * 12, 0, 1);  was += fabsf(moved);
+  over = about == 2 ? langAt(p.x / S, p.y / S) : -1;
+  for (int i = 0; i < 4; i++) { moved = (!about && hit(p.x, p.y) == CLOSE + i) - topLit[i];  topLit[i] += moved * clampf(dt * 14, 0, 1);  was += fabsf(moved); }
+  moved = (about > 0) - aboutLit;  aboutLit += moved * clampf(dt * 12, 0, 1);  was += fabsf(moved);
   render();  InvalidateRect(wnd, 0, FALSE);
   if (launched >= 0 && !proc) { if (now - launchTime > launchWait) startGame(); }
   /* Then hide until the game exits, but only once its window has been in front for a moment. macOS lets a game come forward
@@ -761,18 +876,25 @@ static LRESULT CALLBACK proc_(HWND w, UINT m, WPARAM wp, LPARAM lp) {
   case WM_NCHITTEST:   ScreenToClient(w, &p);  return !about && hit(p.x, p.y) < 0 ? HTCAPTION : HTCLIENT;   /* drag by the background */
   case WM_NCLBUTTONDBLCLK: return 0;
   case WM_NCLBUTTONDOWN: setFloat(0);  break;
-  case WM_SETCURSOR:   if (LOWORD(lp) == HTCLIENT && !about) { SetCursor(LoadCursorW(0, (LPCWSTR)IDC_HAND)); return 1; } break;
+  case WM_SETCURSOR:   if (LOWORD(lp) == HTCLIENT && (!about || (about == 2 && over >= 0))) { SetCursor(LoadCursorW(0, (LPCWSTR)IDC_HAND)); return 1; } break;
   case WM_MOUSEMOVE:   h = hit(x, y);  if (h >= 0 && h < games && launched < 0 && !about) sel = h;  return 0;
   case WM_LBUTTONDOWN: setFloat(0);  down = about ? 9 : hit(x, y);  SetCapture(w);  return 0;
   case WM_LBUTTONUP:   h = hit(x, y);  ReleaseCapture();
-                       if (down == 9) about = 0;                          /* a click anywhere closes About */
+                       if (down == 9) {                                   /* a click closes a panel, unless it's on a language */
+                         int l = about == 2 ? langAt(x / S, y / S) : -1;
+                         if (l < 0) about = 0; else pickLang(l);
+                       }
                        else if (h == down) switch (h) {
-                         case CLOSE: DestroyWindow(w); break;   case ABOUT: about = 1; break;   case MUTE: mute(); break;
+                         case CLOSE: DestroyWindow(w); break;   case ABOUT: openPanel(1); break;   case TONGUE: openPanel(2); break;
+                         case MUTE: mute(); break;
                          default: if (h >= 0) launch(h);
                        }
                        down = -1;  return 0;
   case WM_KEYDOWN:     setFloat(0);
-    if (about) about = 0;
+    if (about == 2 && (wp == VK_DOWN || wp == VK_UP)) stepLang(wp == VK_UP ? -1 : 1);
+    else if (about == 2 && wp == VK_SPACE) pickLang(8);
+    else if (about) about = 0;
+    else if (wp == 'L') openPanel(2);
     else if (wp == VK_ESCAPE) DestroyWindow(w);
     else if (wp == 'M') mute();
     else if (launched < 0) {
@@ -783,14 +905,25 @@ static LRESULT CALLBACK proc_(HWND w, UINT m, WPARAM wp, LPARAM lp) {
       else if (wp >= VK_NUMPAD1 && wp < VK_NUMPAD1 + (WPARAM)games) launch((int)wp - VK_NUMPAD1);
     }
     return 0;
+  case WM_APP:         if (!hidden && launched < 0) setFloat(1);  return 0;                    /* started a second time */
   case WM_DESTROY:     soundClose();  PostQuitMessage(0);  return 0;
   }
   return DefWindowProcW(w, m, wp, lp);
 }
 
+static int alreadyRunning(void) {                                        /* one at a time: bring the first one forward instead */
+  HWND w;
+  CreateMutexW(0, FALSE, L"WhereToCommander.running");                   /* let go when we exit, however that happens */
+  if (GetLastError() != ERROR_ALREADY_EXISTS) return 0;
+  w = FindWindowW(L"WhereToCommander", 0);                               /* none yet if it is still starting: nothing to do */
+  if (w && IsWindowVisible(w)) { SetForegroundWindow(w);  PostMessageW(w, WM_APP, 0, 0); }
+  else if (w) MessageBoxW(0, L"The launcher is already running. It comes back when you leave the game.", L"Where To, Commander?", 0);
+  return 1;
+}
 int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show) {
   WNDCLASSEXW wc = { sizeof wc };  RECT wa;  HDC dc = GetDC(0);  int pct, n;
   (void)prev; (void)cmd; (void)show;
+  if (alreadyRunning()) return 0;
   findGames();
   SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
   pct = GetPrivateProfileIntW(L"Launcher", L"Scale", 0, ini);            /* 0 = follow the display's DPI */
